@@ -16,3 +16,5 @@
 - The UI calls the existing admin role “Manager”; signup is closed and account creation defaults to staff. Why: retain existing RLS while supporting multiple trusted editors.
 - Misa uses separate projects, reversible-status tasks, and private source attachments; task queries refresh periodically and updates compare the previous status. Why: shared progress stays current without silently overwriting another cook's move.
 - Misa document reading uses authenticated server functions and request-local Responses helpers; browser extraction handles office/text formats. Why: keep credentials private and review AI transcription before saving.
+
+- Schedule and Misa use the shared NoteEditor and noteFields mapping; dated notes render separately from schedule items and prep tasks. Why: keep all three note types consistent without creating workflow tasks.

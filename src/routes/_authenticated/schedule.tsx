@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import { NoteEditor } from "@/components/kitchen/NoteEditor";
+import { noteLabel } from "@/lib/misa-workflow";
 import { supabase } from "@/integrations/supabase/client";
 import {
   addDays,
@@ -60,7 +61,8 @@ function SchedulePage() {
   const { data: items } = useSuspenseQuery(scheduleQuery(from, to));
   const { data: notes } = useSuspenseQuery(notesQuery(from, to));
   const { data: role } = useQuery(roleQuery);
-  const [dialog, setDialog] = useState<null | "item" | "note" | "import">(null);
+  const [dialog, setDialog] = useState<null | "item" | "import">(null);
+  const [addingNote, setAddingNote] = useState(false);
   const [tab, setTab] = useState<"shifts" | "ops">("shifts");
   const qc = useQueryClient();
 
@@ -83,9 +85,6 @@ function SchedulePage() {
               <Button variant="outline" onClick={() => setDialog("import")}>
                 <FileUp className="h-4 w-4" /> Upload file
               </Button>
-              <Button variant="outline" onClick={() => setDialog("note")}>
-                <Plus className="h-4 w-4" /> Note
-              </Button>
               <Button onClick={() => setDialog("item")}>
                 <Plus className="h-4 w-4" /> Shift / task
               </Button>
@@ -93,6 +92,23 @@ function SchedulePage() {
           )
         }
       />
+      <section aria-label="Notes" className="mb-6 border-y py-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-2xl">Notes</h2>
+          {role?.isAdmin && <Button size="sm" variant="outline" onClick={() => setAddingNote(true)}><Plus className="h-4 w-4" />Add note</Button>}
+        </div>
+        {!notes.length ? <p className="mt-3 text-sm text-muted-foreground">No notes for the next three weeks.</p> :
+          <div className="mt-3 space-y-4">{days.map((d, i) => {
+            const dayNotes = notes.filter((n) => n.note_date === d);
+            if (!dayNotes.length) return null;
+            return <div key={d}><h3 className="text-sm font-semibold text-muted-foreground">{i === 0 ? "Today" : formatDay(d)}</h3>
+              <ul className="mt-2 space-y-2">{dayNotes.map((n) => <li key={n.id} className={cn("flex items-start gap-2 rounded-lg p-3 text-sm", n.important ? "bg-warning/50 font-medium" : "bg-muted")}>
+                <div className="min-w-0 flex-1 whitespace-pre-wrap break-words"><span className="mr-2 text-xs font-semibold uppercase tracking-wide text-primary">{n.important && "⚠ "}{noteLabel(n.kind, n.important)}</span>{n.body}</div>
+                {role?.isAdmin && <Button size="icon" variant="ghost" aria-label="Delete note" className="h-7 w-7 shrink-0" onClick={() => del("notes", n.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+              </li>)}</ul>
+            </div>;
+          })}</div>}
+      </section>
       <div role="tablist" className="mb-4 inline-flex rounded-xl bg-muted p-1">
         {([["shifts", "Shifts"], ["ops", "Operations"]] as const).map(([v, l]) => (
           <button
@@ -109,8 +125,7 @@ function SchedulePage() {
       <div className="space-y-3">
         {days.map((d, i) => {
           const dayItems = items.filter((x) => x.item_date === d && (tab === "shifts") === (x.kind === "shift"));
-          const dayNotes = tab === "ops" ? notes.filter((x) => x.note_date === d) : [];
-          const empty = !dayItems.length && !dayNotes.length;
+          const empty = !dayItems.length;
           return (
             <section key={d} className={cn("rounded-2xl bg-card p-4 shadow-card", empty && "opacity-60")}>
               <h2 className="text-xl">
@@ -119,19 +134,6 @@ function SchedulePage() {
               </h2>
               {empty && <p className="mt-1 text-sm text-muted-foreground">Nothing planned</p>}
               <ul className="mt-2 space-y-2">
-                {dayNotes.map((n) => (
-                  <li
-                    key={n.id}
-                    className={cn("flex items-start gap-2 rounded-lg p-3 text-sm", n.important ? "bg-warning/50 font-medium" : "bg-muted")}
-                  >
-                    <span className="flex-1 whitespace-pre-wrap">{n.important && "⚠ "}{n.body}</span>
-                    {role?.isAdmin && (
-                      <button onClick={() => del("notes", n.id)} aria-label="Delete note">
-                        <Trash2 className="h-4 w-4 text-muted-foreground" />
-                      </button>
-                    )}
-                  </li>
-                ))}
                 {dayItems.map((it) => (
                   <li key={it.id} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
                     <span className={cn("rounded-md px-2 py-0.5 text-xs font-semibold", kindStyle[it.kind])}>
@@ -160,7 +162,7 @@ function SchedulePage() {
         })}
       </div>
       {dialog === "item" && <ItemDialog onClose={() => setDialog(null)} />}
-      {dialog === "note" && <NoteDialog onClose={() => setDialog(null)} />}
+      {addingNote && <NoteEditor onClose={() => setAddingNote(false)} />}
       {dialog === "import" && <ScheduleImportDialog onClose={() => setDialog(null)} />}
     </>
   );
@@ -228,38 +230,3 @@ function ItemDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function NoteDialog({ onClose }: { onClose: () => void }) {
-  const qc = useQueryClient();
-  const [f, setF] = useState({ note_date: toISODate(new Date()), body: "", important: false });
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    const { error } = await supabase.from("notes").insert(f);
-    if (error) { toast.error(error.message); return; }
-    qc.invalidateQueries({ queryKey: ["notes"] });
-    onClose();
-  }
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle className="font-display text-2xl font-normal">Note for the team</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={save} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="nd">Day</Label>
-            <Input id="nd" type="date" value={f.note_date} onChange={(e) => setF({ ...f, note_date: e.target.value })} required />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="nb">Note</Label>
-            <Textarea id="nb" rows={4} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} required />
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={f.important} onCheckedChange={(c) => setF({ ...f, important: c === true })} />
-            Mark as important
-          </label>
-          <Button type="submit" className="w-full">Post note</Button>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}

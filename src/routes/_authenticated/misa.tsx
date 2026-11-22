@@ -16,7 +16,8 @@ import { AllergenPicker } from "@/components/kitchen/ui-bits";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { addDays, formatDay, misaBoardProjectId, misaSourcesQuery, misaTasksQuery, notesQuery, roleQuery, toISODate } from "@/lib/kitchen";
-import { MISA_STAGES, NOTE_KINDS, PAGE_SIZE, misaTaskSchema, nextStage, noteFields, noteLabel, prevStage, type MisaStatus, type NoteChoice } from "@/lib/misa-workflow";
+import { MISA_STAGES, PAGE_SIZE, misaTaskSchema, nextStage, noteLabel, prevStage, type MisaStatus } from "@/lib/misa-workflow";
+import { NoteEditor } from "@/components/kitchen/NoteEditor";
 import { cn } from "@/lib/utils";
 
 type Task = Tables<"misa_tasks">;
@@ -169,26 +170,6 @@ function NotesSection({ admin, onDelete }: { admin: boolean; onDelete: (p: Pendi
   </section>;
 }
 
-function NoteEditor({ onClose }: { onClose: () => void }) {
-  const [choice, setChoice] = useState<NoteChoice>("important");
-  const [date, setDate] = useState(toISODate(new Date()));
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  const qc = useQueryClient();
-  async function save(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true);
-    const { error } = await supabase.from("notes").insert({ note_date: date, body: body.trim(), ...noteFields(choice) });
-    setBusy(false);
-    if (error) { toast.error(error.message); return; }
-    await qc.invalidateQueries({ queryKey: ["notes"] }); toast.success("Note added"); onClose();
-  }
-  return <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose(); }}><DialogContent><DialogHeader><DialogTitle>Add note</DialogTitle></DialogHeader><form onSubmit={save} className="space-y-4">
-    <div><Label>Type</Label><Select value={choice} onValueChange={(v) => setChoice(v as NoteChoice)}><SelectTrigger className="mt-2" aria-label="Note type"><SelectValue /></SelectTrigger><SelectContent>{NOTE_KINDS.map((k) => <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>)}</SelectContent></Select></div>
-    <div><Label htmlFor="note-date">Date</Label><Input id="note-date" className="mt-2" type="date" required value={date} onChange={(e) => setDate(e.target.value)} /></div>
-    <div><Label htmlFor="note-body">Text</Label><Textarea id="note-body" className="mt-2" required maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} /></div>
-    <Button type="submit" disabled={busy || !body.trim()}>Save note</Button>
-  </form></DialogContent></Dialog>;
-}
 
 function TaskEditor({ task, dishes, onClose }: { task: Task | undefined; dishes: string[]; onClose: () => void }) {
   const [title, setTitle] = useState(task?.title ?? "");

@@ -16,9 +16,13 @@ describe("Misa board rules", () => {
   it("managers can add, edit and delete", () => { expect(canEditMisa("admin")).toBe(true); });
   it("advances To do → In process → Ready", () => { expect(nextStage("todo")).toBe("in_process"); expect(nextStage("in_process")).toBe("ready"); expect(nextStage("ready")).toBe(null); });
   it("moves back for mistakes", () => { expect(prevStage("ready")).toBe("in_process"); expect(prevStage("todo")).toBe(null); });
-  it("stores the three note types", () => {
+  it("stores Important in notes, not as a task", () => {
     expect(noteFields("important")).toEqual({ kind: "note", important: true });
+  });
+  it("stores Prep in notes with its own kind", () => {
     expect(noteFields("prep")).toEqual({ kind: "prep", important: false });
+  });
+  it("stores Event in notes with its own kind", () => {
     expect(noteFields("event")).toEqual({ kind: "event", important: false });
   });
 });
