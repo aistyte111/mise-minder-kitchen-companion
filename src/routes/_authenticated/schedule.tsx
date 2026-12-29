@@ -9,14 +9,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { NoteEditor } from "@/components/kitchen/NoteEditor";
-import { noteLabel } from "@/lib/misa-workflow";
 import { supabase } from "@/integrations/supabase/client";
 import {
   addDays,
   formatDay,
   formatTime,
-  notesQuery,
   roleQuery,
   SCHEDULE_KINDS,
   scheduleQuery,
@@ -34,18 +31,15 @@ export const Route = createFileRoute("/_authenticated/schedule")({
   head: () => ({
     meta: [
       { title: "Schedule — Mise" },
-      { name: "description", content: "Shifts, prep tasks, events and notes for the next three weeks." },
+      { name: "description", content: "Shifts, prep tasks and events for the next three weeks." },
       { property: "og:title", content: "Schedule — Mise" },
-      { property: "og:description", content: "Shifts, prep tasks, events and notes for the next three weeks." },
+      { property: "og:description", content: "Shifts, prep tasks and events for the next three weeks." },
       { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
     ],
   }),
   loader: async ({ context }) => {
     const { from, to } = range();
-    await Promise.all([
-      context.queryClient.ensureQueryData(scheduleQuery(from, to)),
-      context.queryClient.ensureQueryData(notesQuery(from, to)),
-    ]);
+    await context.queryClient.ensureQueryData(scheduleQuery(from, to));
   },
   component: SchedulePage,
 });
@@ -59,19 +53,17 @@ const kindStyle: Record<string, string> = {
 function SchedulePage() {
   const { from, to } = range();
   const { data: items } = useSuspenseQuery(scheduleQuery(from, to));
-  const { data: notes } = useSuspenseQuery(notesQuery(from, to));
   const { data: role } = useQuery(roleQuery);
   const [dialog, setDialog] = useState<null | "item" | "import">(null);
-  const [addingNote, setAddingNote] = useState(false);
   const [tab, setTab] = useState<"shifts" | "ops">("shifts");
   const qc = useQueryClient();
 
   const days = Array.from({ length: 21 }, (_, i) => toISODate(addDays(new Date(), i)));
 
-  async function del(table: "schedule_items" | "notes", id: string) {
-    const { error } = await supabase.from(table).delete().eq("id", id);
+  async function del(id: string) {
+    const { error } = await supabase.from("schedule_items").delete().eq("id", id);
     if (error) { toast.error(error.message); return; }
-    qc.invalidateQueries({ queryKey: [table === "notes" ? "notes" : "schedule"] });
+    qc.invalidateQueries({ queryKey: ["schedule"] });
   }
 
   return (
@@ -92,23 +84,6 @@ function SchedulePage() {
           )
         }
       />
-      <section aria-label="Notes" className="mb-6 border-y py-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-2xl">Notes</h2>
-          {role?.isAdmin && <Button size="sm" variant="outline" onClick={() => setAddingNote(true)}><Plus className="h-4 w-4" />Add note</Button>}
-        </div>
-        {!notes.length ? <p className="mt-3 text-sm text-muted-foreground">No notes for the next three weeks.</p> :
-          <div className="mt-3 space-y-4">{days.map((d, i) => {
-            const dayNotes = notes.filter((n) => n.note_date === d);
-            if (!dayNotes.length) return null;
-            return <div key={d}><h3 className="text-sm font-semibold text-muted-foreground">{i === 0 ? "Today" : formatDay(d)}</h3>
-              <ul className="mt-2 space-y-2">{dayNotes.map((n) => <li key={n.id} className={cn("flex items-start gap-2 rounded-lg p-3 text-sm", n.important ? "bg-warning/50 font-medium" : "bg-muted")}>
-                <div className="min-w-0 flex-1 whitespace-pre-wrap break-words"><span className="mr-2 text-xs font-semibold uppercase tracking-wide text-primary">{n.important && "⚠ "}{noteLabel(n.kind, n.important)}</span>{n.body}</div>
-                {role?.isAdmin && <Button size="icon" variant="ghost" aria-label="Delete note" className="h-7 w-7 shrink-0" onClick={() => del("notes", n.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
-              </li>)}</ul>
-            </div>;
-          })}</div>}
-      </section>
       <div role="tablist" className="mb-4 inline-flex rounded-xl bg-muted p-1">
         {([["shifts", "Shifts"], ["ops", "Operations"]] as const).map(([v, l]) => (
           <button
@@ -150,7 +125,7 @@ function SchedulePage() {
                       {it.details && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{it.details}</p>}
                     </div>
                     {role?.isAdmin && (
-                      <button onClick={() => del("schedule_items", it.id)} aria-label="Delete">
+                      <button onClick={() => del(it.id)} aria-label="Delete">
                         <Trash2 className="h-4 w-4 text-muted-foreground" />
                       </button>
                     )}
@@ -162,7 +137,6 @@ function SchedulePage() {
         })}
       </div>
       {dialog === "item" && <ItemDialog onClose={() => setDialog(null)} />}
-      {addingNote && <NoteEditor onClose={() => setAddingNote(false)} />}
       {dialog === "import" && <ScheduleImportDialog onClose={() => setDialog(null)} />}
     </>
   );
