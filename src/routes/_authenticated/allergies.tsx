@@ -1,8 +1,9 @@
+import type { Tables } from "@/integrations/supabase/types";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ function AllergiesPage() {
   const { data: recipes } = useSuspenseQuery(recipesQuery);
   const { data: role } = useQuery(roleQuery);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Tables<"guest_allergies"> | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const qc = useQueryClient();
 
@@ -77,9 +79,10 @@ function AllergiesPage() {
                   <p className="mt-1 text-lg font-semibold">{g.guest}</p>
                 </div>
                 {role?.isAdmin && (
-                  <button onClick={() => del(g.id)} aria-label="Delete">
-                    <Trash2 className="h-4 w-4 text-muted-foreground" />
-                  </button>
+                  <div className="flex shrink-0 gap-1">
+                    <Button variant="ghost" size="icon" aria-label={`Edit guest ${g.guest}`} onClick={() => setEditing(g)}><Pencil className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" onClick={() => del(g.id)} aria-label={`Delete guest ${g.guest}`}><Trash2 className="h-4 w-4" /></Button>
+                  </div>
                 )}
               </div>
               <AllergenBadges items={g.allergens} className="mt-2" />
@@ -121,26 +124,37 @@ function AllergiesPage() {
           )}
         </div>
       )}
-      {open && <GuestDialog onClose={() => setOpen(false)} />}
+      {open && <GuestDialog guest={null} onClose={() => setOpen(false)} />}
+      {editing && <GuestDialog guest={editing} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-function GuestDialog({ onClose }: { onClose: () => void }) {
+function GuestDialog({ guest, onClose }: { guest: Tables<"guest_allergies"> | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ guest: "", service_date: toISODate(new Date()), allergens: [] as string[], details: "" });
+  const [f, setF] = useState({ guest: guest?.guest ?? "", service_date: guest?.service_date ?? toISODate(new Date()), allergens: guest?.allergens ?? [] as string[], details: guest?.details ?? "" });
+  const [busy, setBusy] = useState(false);
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.from("guest_allergies").insert(f);
-    if (error) { toast.error(error.message); return; }
-    qc.invalidateQueries({ queryKey: ["guest-allergies"] });
-    onClose();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const fields = { ...f, guest: f.guest.trim() };
+      const result = guest
+        ? await supabase.from("guest_allergies").update(fields).eq("id", guest.id).select("id").single()
+        : await supabase.from("guest_allergies").insert(fields).select("id").single();
+      if (result.error) throw result.error;
+      await qc.invalidateQueries({ queryKey: ["guest-allergies"] });
+      toast.success(guest ? "Guest allergy saved" : "Guest allergy added");
+      onClose();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save the guest allergy."); }
+    finally { setBusy(false); }
   }
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="font-display text-2xl font-normal">Guest allergy</DialogTitle>
+          <DialogTitle className="font-display text-2xl font-normal">{guest ? "Edit guest allergy" : "Guest allergy"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
           <div className="space-y-1.5">
@@ -159,7 +173,7 @@ function GuestDialog({ onClose }: { onClose: () => void }) {
             <Label htmlFor="dt">Details</Label>
             <Textarea id="dt" value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} />
           </div>
-          <Button type="submit" className="w-full">Save</Button>
+          <Button type="submit" disabled={busy || !f.guest.trim()} className="w-full">{busy ? "Saving…" : guest ? "Save changes" : "Save"}</Button>
         </form>
       </DialogContent>
     </Dialog>

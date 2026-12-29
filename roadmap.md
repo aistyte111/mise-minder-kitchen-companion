@@ -14,3 +14,9 @@
 
 # Notes location
 - [x] Remove the Notes section from the Schedule page; notes live in Misa.
+
+# Kitchen controls
+- [x] Include every dish and all three progress stages in Misa filters.
+- [x] Open Operations from Coming up this week.
+- [x] Allow managers to edit schedule entries, events, and guest allergies.
+- [x] Verify filters, navigation, and saved edits in the running app.

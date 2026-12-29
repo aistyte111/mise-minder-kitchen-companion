@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { memo, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -15,8 +16,8 @@ import { MisaImport, attachMisaFiles } from "@/components/kitchen/MisaImport";
 import { AllergenPicker } from "@/components/kitchen/ui-bits";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { addDays, formatDay, misaBoardProjectId, misaSourcesQuery, misaTasksQuery, notesQuery, roleQuery, toISODate } from "@/lib/kitchen";
-import { MISA_STAGES, PAGE_SIZE, misaTaskSchema, nextStage, noteLabel, prevStage, type MisaStatus } from "@/lib/misa-workflow";
+import { addDays, formatDay, misaBoardProjectId, misaSourcesQuery, misaTasksQuery, notesQuery, recipesQuery, roleQuery, toISODate } from "@/lib/kitchen";
+import { filterMisaTasks, misaDishes, MISA_STAGES, PAGE_SIZE, misaTaskSchema, nextStage, noteLabel, prevStage, type MisaStatus } from "@/lib/misa-workflow";
 import { NoteEditor } from "@/components/kitchen/NoteEditor";
 import { cn } from "@/lib/utils";
 
@@ -26,12 +27,13 @@ type Note = Tables<"notes">;
 type Pending = { label: string; title: string; run: () => Promise<void> } | null;
 
 export const Route = createFileRoute("/_authenticated/misa")({
+  validateSearch: z.object({ dish: z.string().optional(), status: z.string().optional(), q: z.string().optional(), stage: z.string().optional() }),
   head: () => ({ meta: [
     { title: "Misa — Mise kitchen prep board" }, { name: "description", content: "One shared kitchen prep board with notes, source lists and task progress." },
     { property: "og:title", content: "Misa — Mise kitchen prep board" }, { property: "og:description", content: "One shared kitchen prep board with notes, source lists and task progress." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
-  loader: ({ context }) => Promise.all([context.queryClient.ensureQueryData(misaTasksQuery), context.queryClient.ensureQueryData(roleQuery)]),
+  loader: ({ context }) => Promise.all([context.queryClient.ensureQueryData(misaTasksQuery), context.queryClient.ensureQueryData(roleQuery), context.queryClient.ensureQueryData(recipesQuery)]),
   component: MisaPage,
 });
 
@@ -39,23 +41,28 @@ function MisaPage() {
   const { data: tasks } = useSuspenseQuery(misaTasksQuery);
   const { data: role } = useSuspenseQuery(roleQuery);
   const { data: sources = [] } = useQuery(misaSourcesQuery);
+  const { data: recipes } = useSuspenseQuery(recipesQuery);
+  const params = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const dish = params.dish ?? "all";
+  const status = MISA_STAGES.some((s) => s.value === params.status) ? params.status! : "all";
+  const search = params.q ?? "";
+  const mobileStage = MISA_STAGES.find((s) => s.value === params.stage)?.value ?? "todo";
+  const setDish = (value: string) => void navigate({ search: (prev) => ({ ...prev, dish: value }), replace: true });
+  const setSearch = (value: string) => void navigate({ search: (prev) => ({ ...prev, q: value }), replace: true });
+  const setMobileStage = (value: MisaStatus) => void navigate({ search: (prev) => ({ ...prev, stage: value }), replace: true });
+  const setStatus = (value: string) => void navigate({ search: (prev) => ({ ...prev, status: value, ...(value !== "all" ? { stage: value } : {}) }), replace: true });
   const admin = role.isAdmin;
   const qc = useQueryClient();
   const [importing, setImporting] = useState(false);
   const [editor, setEditor] = useState<{ task?: Task } | null>(null);
   const [preview, setPreview] = useState<Source | null>(null);
   const [confirm, setConfirm] = useState<Pending>(null);
-  const [dish, setDish] = useState("all");
-  const [search, setSearch] = useState("");
-  const [mobileStage, setMobileStage] = useState<MisaStatus>("todo");
   const [pending, setPending] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(false);
 
-  const dishes = useMemo(() => [...new Set(tasks.map((t) => t.dish.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [tasks]);
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return tasks.filter((t) => (dish === "all" || t.dish.trim() === dish) && (!q || t.title.toLowerCase().includes(q)));
-  }, [tasks, dish, search]);
+  const dishes = useMemo(() => misaDishes(tasks, recipes), [tasks, recipes]);
+  const filtered = useMemo(() => filterMisaTasks(tasks, dish, status, search), [tasks, dish, status, search]);
   const byStage = useMemo(() => {
     const m: Record<MisaStatus, Task[]> = { todo: [], in_process: [], ready: [] };
     for (const t of filtered) (m[t.status as MisaStatus] ?? m.todo).push(t);
@@ -111,6 +118,7 @@ function MisaPage() {
     <div className="mt-8 flex flex-wrap items-center gap-3">
       <div className="relative min-w-0 flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" placeholder="Search tasks" aria-label="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <Select value={dish} onValueChange={setDish}><SelectTrigger className="w-48" aria-label="Filter by dish"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All dishes</SelectItem>{dishes.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent></Select>
+      <Select value={status} onValueChange={setStatus}><SelectTrigger className="w-48" aria-label="Filter by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All stages</SelectItem>{MISA_STAGES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent></Select>
     </div>
 
     {!tasks.length ? <div className="mt-10 flex flex-col items-center gap-3 border-y py-14 text-center"><ClipboardList className="h-10 w-10 text-primary" /><p className="text-lg">No prep tasks yet.{admin && " Import a list or add a task."}</p></div> : <>

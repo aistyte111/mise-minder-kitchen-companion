@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const MISA_STAGES = [
   { value: "todo", label: "To do" },
-  { value: "in_process", label: "In process" },
+  { value: "in_process", label: "In progress" },
   { value: "ready", label: "Ready" },
 ] as const;
 export const misaStatus = z.enum(["todo", "in_process", "ready"]);
@@ -42,3 +42,12 @@ export function noteLabel(kind: string, important: boolean) {
   if (important) return "Important"; if (kind === "prep") return "Prep"; if (kind === "event") return "Event"; return "Note";
 }
 export const PAGE_SIZE = 15;
+
+/** All known recipe dishes plus headings from every prep stage. */
+export function misaDishes(tasks: readonly { dish: string }[], recipes: readonly { title: string }[]) {
+  return [...new Set([...tasks.map((t) => t.dish.trim()), ...recipes.map((r) => r.title.trim())].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+export function filterMisaTasks<T extends { dish: string; title: string; status: string }>(tasks: readonly T[], dish: string, status: string, search: string) {
+  const q = search.trim().toLowerCase();
+  return tasks.filter((t) => (dish === "all" || t.dish.trim() === dish) && (status === "all" || t.status === status) && (!q || t.title.toLowerCase().includes(q)));
+}

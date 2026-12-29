@@ -112,13 +112,13 @@ function TodayPage() {
               ))}
               {weekEvents.map((i) => (
                 <li key={i.id} className="rounded-lg bg-muted p-2">
-                  <span className="font-semibold">{formatDay(i.item_date)}:</span> {i.title}
+                  <Link to="/schedule" search={{ tab: "ops" }} className="block hover:text-primary"><span className="font-semibold">{formatDay(i.item_date)}:</span> {i.title}</Link>
                 </li>
               ))}
             </ul>
           )}
-          <Link to="/schedule" className="mt-4 inline-block text-sm font-medium text-primary">
-            Full schedule →
+          <Link to="/schedule" search={{ tab: "ops" }} className="mt-4 inline-block text-sm font-medium text-primary">
+            Operations schedule →
           </Link>
         </Card>
       </div>

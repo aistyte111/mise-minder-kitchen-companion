@@ -1,8 +1,10 @@
+import { z } from "zod";
+import type { Tables } from "@/integrations/supabase/types";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { FileUp, Plus, Trash2 } from "lucide-react";
+import { FileUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { ScheduleImportDialog } from "@/components/kitchen/ScheduleImport";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,6 +30,7 @@ const range = () => {
 };
 
 export const Route = createFileRoute("/_authenticated/schedule")({
+  validateSearch: z.object({ tab: z.string().optional() }),
   head: () => ({
     meta: [
       { title: "Schedule — Mise" },
@@ -55,7 +58,11 @@ function SchedulePage() {
   const { data: items } = useSuspenseQuery(scheduleQuery(from, to));
   const { data: role } = useQuery(roleQuery);
   const [dialog, setDialog] = useState<null | "item" | "import">(null);
-  const [tab, setTab] = useState<"shifts" | "ops">("shifts");
+  const [editing, setEditing] = useState<Tables<"schedule_items"> | null>(null);
+  const params = Route.useSearch();
+  const tab = params.tab === "ops" ? "ops" : "shifts";
+  const navigate = Route.useNavigate();
+  const setTab = (value: string) => void navigate({ search: (prev) => ({ ...prev, tab: value }) });
   const qc = useQueryClient();
 
   const days = Array.from({ length: 21 }, (_, i) => toISODate(addDays(new Date(), i)));
@@ -114,7 +121,7 @@ function SchedulePage() {
                     <span className={cn("rounded-md px-2 py-0.5 text-xs font-semibold", kindStyle[it.kind])}>
                       {SCHEDULE_KINDS.find((k) => k.value === it.kind)?.label ?? it.kind}
                     </span>
-                    <div className="flex-1">
+                    <div className="min-w-0 flex-1 break-words">
                       <p className="font-medium">{it.title}</p>
                       {(it.start_time || it.end_time) && (
                         <p className="text-muted-foreground">
@@ -125,9 +132,10 @@ function SchedulePage() {
                       {it.details && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{it.details}</p>}
                     </div>
                     {role?.isAdmin && (
-                      <button onClick={() => del(it.id)} aria-label="Delete">
-                        <Trash2 className="h-4 w-4 text-muted-foreground" />
-                      </button>
+                      <div className="flex shrink-0 gap-1">
+                        <Button variant="ghost" size="icon" aria-label={`Edit ${it.title}`} onClick={() => setEditing(it)}><Pencil className="h-4 w-4" /></Button>
+                        <Button variant="ghost" size="icon" onClick={() => del(it.id)} aria-label={`Delete ${it.title}`}><Trash2 className="h-4 w-4" /></Button>
+                      </div>
                     )}
                   </li>
                 ))}
@@ -136,31 +144,39 @@ function SchedulePage() {
           );
         })}
       </div>
-      {dialog === "item" && <ItemDialog onClose={() => setDialog(null)} />}
+      {dialog === "item" && <ItemDialog item={null} defaultKind={tab === "ops" ? "event" : "shift"} onClose={() => setDialog(null)} />}
+      {editing && <ItemDialog item={editing} defaultKind={editing.kind} onClose={() => setEditing(null)} />}
       {dialog === "import" && <ScheduleImportDialog onClose={() => setDialog(null)} />}
     </>
   );
 }
 
-function ItemDialog({ onClose }: { onClose: () => void }) {
+function ItemDialog({ item, defaultKind, onClose }: { item: Tables<"schedule_items"> | null; defaultKind: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ kind: "shift", title: "", item_date: toISODate(new Date()), start_time: "", end_time: "", details: "" });
+  const [f, setF] = useState({ kind: item?.kind ?? defaultKind, title: item?.title ?? "", item_date: item?.item_date ?? toISODate(new Date()), start_time: item?.start_time?.slice(0, 5) ?? "", end_time: item?.end_time?.slice(0, 5) ?? "", details: item?.details ?? "" });
+  const [busy, setBusy] = useState(false);
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.from("schedule_items").insert({
-      ...f,
-      start_time: f.start_time || null,
-      end_time: f.end_time || null,
-    });
-    if (error) { toast.error(error.message); return; }
-    qc.invalidateQueries({ queryKey: ["schedule"] });
-    onClose();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const fields = { ...f, title: f.title.trim(), start_time: f.start_time || null, end_time: f.end_time || null };
+      const result = item
+        ? await supabase.from("schedule_items").update(fields).eq("id", item.id).select("id").single()
+        : await supabase.from("schedule_items").insert(fields).select("id").single();
+      if (result.error) throw result.error;
+      await qc.invalidateQueries({ queryKey: ["schedule"] });
+      toast.success(item ? "Schedule entry saved" : "Schedule entry added");
+      onClose();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save the schedule entry."); }
+    finally { setBusy(false); }
   }
+
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle className="font-display text-2xl font-normal">Add to schedule</DialogTitle>
+          <DialogTitle className="font-display text-2xl font-normal">{item ? "Edit schedule entry" : "Add to schedule"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -197,7 +213,7 @@ function ItemDialog({ onClose }: { onClose: () => void }) {
             <Label htmlFor="det">Details</Label>
             <Textarea id="det" value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} />
           </div>
-          <Button type="submit" className="w-full">Add</Button>
+          <Button type="submit" disabled={busy || !f.title.trim()} className="w-full">{busy ? "Saving…" : item ? "Save changes" : "Add"}</Button>
         </form>
       </DialogContent>
     </Dialog>
